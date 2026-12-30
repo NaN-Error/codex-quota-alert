@@ -11,7 +11,7 @@ $pythonw = Join-Path $environment 'Scripts\pythonw.exe'
 $entry = Join-Path $root 'codex_quota_alert.py'
 $shortcutPath = Join-Path ([Environment]::GetFolderPath('Programs')) "$taskName.lnk"
 $icon = Join-Path $root 'alerts.ico'
-$files = @('services.py', 'power.py', 'design.py', 'interface.py', 'codex_quota_alert.py')
+$files = @('services.py', 'power.py', 'reset_alerts.py', 'design.py', 'interface.py', 'codex_quota_alert.py')
 
 if ($env:OS -ne 'Windows_NT') { throw 'Codex Alerts requires Windows.' }
 if ([IO.Path]::GetFullPath($PSScriptRoot) -eq [IO.Path]::GetFullPath($root)) {

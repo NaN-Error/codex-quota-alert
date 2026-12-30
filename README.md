@@ -1,8 +1,8 @@
 # Codex Alerts for Windows
 
-Get a Telegram message when your remaining Codex allowance drops below a percentage you choose. If a limit reaches 0%, you can also ask Windows to sleep, hibernate or shut down. Power actions are off by default.
+Get a Telegram message when your remaining Codex allowance runs low or refills. If a limit reaches 0%, you can also ask Windows to sleep, hibernate or shut down. Power actions are off by default.
 
-<img src="preview.png" width="460" alt="Example dashboard showing a weekly allowance, a 15% alert threshold, Telegram setup and the four power options">
+<img src="preview.png" width="460" alt="Example dashboard with a weekly allowance, a 15% threshold and three Telegram notification options">
 
 *Example data. The screenshot shows Sleep selected.*
 
@@ -26,6 +26,20 @@ You only need Telegram on your phone. The **Connect bot** button opens the guide
 5. Select **Pair and send test alert**. Check the bot chat on your phone. You can repeat the delivery check anytime with **Send test**.
 
 ## Choose when to be notified
+
+Open **Telegram → Notifications** and select the messages you want. All three options start enabled. Choose **Save settings** to apply changes. Turning alerts off leaves power actions unchanged.
+
+| Notification | When it fires |
+| --- | --- |
+| **Low usage** | A check finds less than your chosen percentage remaining. |
+| **Scheduled reset** | The previous refresh time has passed and your remaining allowance has increased in a new period. This can also be detected when your PC wakes. |
+| **Possible global reset** | A check finds an early refill with a matching banked-reset balance and credit identities. The cause is an estimate. |
+
+The first reading establishes a baseline silently. The watcher compares readings for the same account, plan and limit. It groups simultaneous refills into one message and retries failed deliveries. A change to the refresh time alone never sends a reset notification.
+
+**Why “possible”?** [OpenAI explains that a changed allowance or date cannot confirm a global reset](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex). The app skips early guesses if the banked-reset details are incomplete or changed, the last reading was over 15 minutes ago, or the scheduled refresh is within one minute. It looks for a return to 100%, or a gain of at least five percentage points to 95% or more with a later refresh time. A reset can be missed or misclassified between checks. The app never redeems resets.
+
+### Low usage threshold
 
 Set **Alert threshold** with the slider, the plus and minus buttons or by typing a percentage. Select **Save settings**. At 15%, for example, an alert is sent when a check finds **less than 15%** remaining.
 
@@ -61,7 +75,8 @@ If Windows prevents the cancel button from being visible at the start or end of 
 
 ## Privacy and troubleshooting
 
-- The app uses the local Codex app server to read account limits. It needs no separate API key or hosted relay. It sends test messages and low-quota summaries directly to Telegram. It doesn't forward conversations or accept remote PC commands.
+- The app uses the local Codex app server to read account limits. It needs no separate API key or hosted relay. It sends tests, low-quota alerts and refill summaries directly to Telegram. It doesn't forward conversations or accept remote PC commands.
+- The watcher saves the last percentages, deadlines, banked-reset count and hashed identifiers locally for comparison. It sends no account or reset identifiers to Telegram.
 - The token is encrypted with Windows DPAPI for the current user. The chat ID and bot username are stored locally in settings. Keep the entire `%LOCALAPPDATA%\CodexQuotaAlert` folder private, including settings, state and logs.
 - If a message is missing, try **Send test**, then **Refresh**. Check the scheduled task named **Codex Telegram Usage Alert** and the local `activity.log`. If a token is exposed, revoke it in BotFather and pair a replacement.
 - To stop monitoring, disable the task in Task Scheduler. To uninstall, close the app, remove that task and the Start menu shortcut, then delete the installed folder above. This deletes your saved pairing.

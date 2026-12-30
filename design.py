@@ -6,7 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+    QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 
@@ -35,6 +35,14 @@ QPushButton#primary:pressed { background: #213E9A; }
 QPushButton#flat { background: transparent; color: #3759D5; padding: 6px 8px; border-color: transparent; }
 QPushButton#flat:hover { background: #EDF2FF; }
 QPushButton#flat:focus { border-color: #B1BFF2; }
+QPushButton#disclosure { background: transparent; color: #3759D5; text-align: left;
+    padding: 4px 6px; border-color: transparent; }
+QPushButton#disclosure:hover { background: #F1F5FF; }
+QPushButton#disclosure:focus { border-color: #B1BFF2; }
+QCheckBox { font-size: 14px; font-weight: 600; spacing: 9px; }
+QCheckBox::indicator { width: 16px; height: 16px; background: white; border: 1px solid #9EABC2; border-radius: 5px; }
+QCheckBox::indicator:checked { background: #3759D5; border-color: #3759D5; }
+QCheckBox::indicator:hover, QCheckBox::indicator:focus { border-color: #3759D5; }
 QPushButton#step { padding: 0px; border: none; background: transparent; }
 QPushButton#step:hover { background: #EBF0FB; }
 QPushButton:disabled, QPushButton#flat:disabled { color: #8C98AB; }
@@ -147,6 +155,20 @@ def divider():
     line.setObjectName("line")
     line.setFixedHeight(1)
     return line
+
+
+class AlertOption(QCheckBox):
+    def __init__(self, label):
+        super().__init__(label)
+        self.mark = artwork("check", "white", 16)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.isChecked():
+            painter = QPainter(self)
+            painter.drawPixmap(1, (self.height() - 16) // 2, self.mark)
+            painter.end()
 
 
 class AlertBadge(QFrame):

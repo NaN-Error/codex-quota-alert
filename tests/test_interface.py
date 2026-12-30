@@ -91,7 +91,8 @@ class SettingsTests(unittest.TestCase):
         window.threshold.setValue(25)
         window.buttons["none"].click()
         window.save.click()
-        self.assertEqual(read_json(self.path), {**paired, "power": "none", "threshold": 25, "alert_revision": 1})
+        self.assertEqual(read_json(self.path), {**paired, "power": "none", "threshold": 25, "alert_revision": 1,
+                                               "notify_low": True, "notify_scheduled": True, "notify_global": True})
 
     def test_badge_follows_saved_threshold_and_watcher(self):
         settings = {"chat_id": 42, "token": "simulated", "threshold": 15, "power": "shutdown"}
@@ -140,6 +141,43 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual([badge.mode for badge in window.alert_badges], ["sent", "ready"])
         self.assertIn("5-hour", window.alert_badges[0].caption.text())
         self.assertEqual(read_json(self.state), {"secondary": reset})
+
+    def test_early_refill_refreshes_open_dashboard(self):
+        settings = {"chat_id": 42, "token": "simulated", "threshold": 15}
+        window = self.make_window(settings, {"none"})
+        old = window.windows[0]
+        new = Window(old.slot, 100, old.minutes, old.reset + 3600)
+        write_json(self.state, {"reset_watch": {"at": time.time() + 1,
+                   "windows": {old.slot: {"reset": new.reset, "remaining": 100}}}})
+        with patch.object(window, "read_usage", return_value=[new]) as read:
+            window.poll_alerts()
+            self.wait_for(window.refresh.isEnabled)
+            window.poll_alerts()
+            read.assert_called_once()
+            self.assertEqual(window.windows[0], new)
+
+    def test_notification_choices_save_independently(self):
+        settings = {"chat_id": 42, "token": "simulated", "threshold": 15}
+        write_json(self.path, settings)
+        window = self.make_window(settings, {"none"})
+        window.notify_toggle.click()
+        self.assertTrue(window.notify_panel.isVisible())
+        self.assertTrue(all(box.isChecked() for box in window.notifications.values()))
+        window.notifications["notify_low"].click()
+        window.notifications["notify_global"].click()
+        self.assertTrue(window.save.isEnabled())
+        self.assertIn("1 of 3", window.notify_toggle.text())
+        window.save.click()
+        saved = read_json(self.path)
+        self.assertFalse(saved["notify_low"])
+        self.assertTrue(saved["notify_scheduled"])
+        self.assertFalse(saved["notify_global"])
+        self.assertNotIn("alert_revision", saved)
+        self.assertEqual(window.alert_badges[0].caption.text(), "Low alert off")
+        reopened = self.make_window(saved, {"none"})
+        self.assertFalse(reopened.notifications["notify_low"].isChecked())
+        self.assertTrue(reopened.notifications["notify_scheduled"].isChecked())
+        self.assertFalse(reopened.notifications["notify_global"].isChecked())
 
     def test_hibernate_unavailable(self):
         window = self.make_window({"threshold": 100, "power": "hibernate"}, {"none", "sleep", "shutdown"})

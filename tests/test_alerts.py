@@ -30,6 +30,7 @@ class AlertTests(unittest.TestCase):
         self.replace(monitor, "STATE", self.state_path)
         self.read = self.replace(monitor, "read_windows")
         self.read.return_value = [self.window]
+        self.replace(monitor, "read_usage").side_effect = lambda: (self.read(), {})
         self.send = self.replace(monitor, "notify")
         self.action = self.replace(monitor, "request_power")
         self.allowed = self.replace(monitor, "available_actions")

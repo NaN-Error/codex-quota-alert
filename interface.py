@@ -17,7 +17,9 @@ from PySide6.QtWidgets import (
 )
 import qrcode
 
-from design import BLUE, INK, MUTED, STYLE, AlertBadge, Gauge, artwork, button, card, divider, row, symbol, text
+from design import (
+    BLUE, INK, MUTED, STYLE, AlertBadge, AlertOption, Gauge, artwork, button, card, divider, row, symbol, text,
+)
 from power import LABELS, available_actions
 from services import APP, SETTINGS, STATE, AlertError, alert_sent, find_bot, notify, pair_bot, read_json, write_json
 
@@ -237,10 +239,11 @@ class SettingsWindow(QWidget):
         self.read_usage = read_usage
         self.settings = settings
         self.windows = []
+        self.last_usage = 0
         self.setWindowTitle("Codex Telegram Usage Alert")
         self.setObjectName("canvas")
         self.setMinimumSize(500, 400)
-        self.resize(600, min(680, self.screen().availableGeometry().height() - 72))
+        self.resize(600, min(728, self.screen().availableGeometry().height() - 72))
         shell = QVBoxLayout(self)
         shell.setSpacing(0)
         shell.setContentsMargins(0, 0, 0, 0)
@@ -270,6 +273,8 @@ class SettingsWindow(QWidget):
         shell.addWidget(footer)
         self.threshold.valueChanged.connect(self.changed)
         self.choices.buttonToggled.connect(self.changed)
+        for box in self.notifications.values():
+            box.toggled.connect(self.changed)
         self.update_pairing()
         self.changed()
         self.refresh_usage()
@@ -356,6 +361,21 @@ class SettingsWindow(QWidget):
             first.display("inactive", "Status unavailable", "Couldn’t read the saved alert history.")
             return
 
+        # An early refill can change the active period before our displayed
+        # deadline. Refresh once when the watcher has observed a recovery.
+        observed = state.get("reset_watch") or {}
+        if self.refresh.isEnabled() and observed.get("at", 0) > self.last_usage:
+            self.last_usage = observed["at"]
+            for window in self.windows:
+                latest = observed["windows"].get(window.slot)
+                if latest and (latest["remaining"] > window.remaining or latest["reset"] != window.reset):
+                    self.refresh_usage()
+                    return
+
+        if not self.settings.get("notify_low", True):
+            second.hide()
+            first.display("inactive", "Low alert off", "Enable Low usage under Telegram notifications and save.")
+            return
         second.setVisible(len(self.windows) > 1)
         threshold = self.settings.get("threshold", 20)
         for badge, window in zip(self.alert_badges, self.windows):
@@ -387,7 +407,41 @@ class SettingsWindow(QWidget):
         self.delivery = text("", 13, MUTED, wrap=True)
         self.delivery.hide()
         body.addWidget(self.delivery)
+        body.addWidget(divider())
+        self.notify_toggle = button("", self.toggle_notifications, "disclosure", "down")
+        self.notify_toggle.setCheckable(True)
+        body.addWidget(self.notify_toggle)
+        self.notify_panel = QWidget()
+        options = QVBoxLayout(self.notify_panel)
+        options.setContentsMargins(2, 2, 0, 3)
+        options.setSpacing(12)
+        self.notifications = {}
+        for key, label, hint in (
+            ("notify_low", "Low usage", "Send one warning below your saved threshold."),
+            ("notify_scheduled", "Scheduled reset", "When your allowance refills at its regular reset time."),
+            ("notify_global", "Possible global reset",
+             "An early refill with no visible banked reset used. Codex doesn’t confirm the cause."),
+        ):
+            box = AlertOption(label)
+            box.setChecked(self.settings.get(key, True))
+            box.setAccessibleDescription(hint)
+            self.notifications[key] = box
+            item = QVBoxLayout()
+            item.setSpacing(2)
+            item.addWidget(box)
+            note = text(hint, 13, MUTED, wrap=True)
+            note.setContentsMargins(27, 0, 0, 0)
+            item.addWidget(note)
+            options.addLayout(item)
+        self.notify_panel.hide()
+        body.addWidget(self.notify_panel)
         return panel
+
+    def toggle_notifications(self, expanded):
+        self.notify_panel.setVisible(expanded)
+        self.notify_toggle.setIcon(QIcon(artwork("up" if expanded else "down", BLUE, 17)))
+        if expanded:
+            QTimer.singleShot(0, lambda: self.scroll.ensureWidgetVisible(self.notify_panel, 0, 14))
 
     def update_pairing(self):
         connected = bool(self.settings.get("token") and self.settings.get("chat_id"))
@@ -494,7 +548,11 @@ class SettingsWindow(QWidget):
         if action != "none":
             explanation += " At 0%, a warning opens in front of your apps. You have 60 seconds to cancel, even if the limit is already at 0%."
         self.explain.setText(explanation)
+        enabled = sum(box.isChecked() for box in self.notifications.values())
+        self.notify_toggle.setText(f"Notifications   ·   {enabled} of {len(self.notifications)} on")
         dirty = (self.threshold.value() != self.settings.get("threshold", 20)
+                 or any(box.isChecked() != self.settings.get(key, True)
+                        for key, box in self.notifications.items())
                  or action != self.settings.get("power", "none"))
         self.save.setEnabled(dirty or not self.settings)
         if dirty:
@@ -515,6 +573,7 @@ class SettingsWindow(QWidget):
                 # Count saves so that even A -> B -> A before a check rearms.
                 saved["alert_revision"] = saved.get("alert_revision", 0) + 1
             saved.update(threshold=self.threshold.value(), power=action)
+            saved.update({key: box.isChecked() for key, box in self.notifications.items()})
             write_json(SETTINGS, saved)
         except (ValueError, OSError):
             status(self.note, "Couldn’t save your settings. Please try again.", True)
@@ -548,6 +607,7 @@ class SettingsWindow(QWidget):
 
     def render_usage(self, windows):
         self.refresh.setText("Refresh")
+        self.last_usage = time.time()
         self.clear_readings()
         windows = sorted(windows, key=lambda w: w.remaining)
         self.windows = windows

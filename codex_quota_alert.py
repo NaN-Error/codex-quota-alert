@@ -10,6 +10,7 @@ import sys
 import time
 
 from power import LABELS, available_actions, request_power
+from reset_alerts import observe
 from services import (
     APP, SETTINGS, STATE, AlertError, alert_sent, notify, read_json, read_rate_limits,
     threshold_changed, write_json,
@@ -72,12 +73,16 @@ def quota_windows(result, now):
     return windows
 
 
-def read_windows():
+def read_usage():
     result = read_rate_limits()
     windows = quota_windows(result, time.time())
     if not windows:
         raise AlertError("No current Codex limits were returned. Check your sign-in and refresh.")
-    return windows
+    return windows, result
+
+
+def read_windows():
+    return read_usage()[0]
 
 
 def send_threshold_alerts(windows, settings, state):
@@ -87,7 +92,7 @@ def send_threshold_alerts(windows, settings, state):
         for slot in ("primary", "secondary"):
             state.pop(slot, None)
         state["alert_revision"] = settings.get("alert_revision", 0)
-    if not settings.get("chat_id") or not settings.get("token"):
+    if not settings.get("notify_low", True) or not settings.get("chat_id") or not settings.get("token"):
         return 0
     threshold = settings["threshold"]
     pending = []
@@ -179,13 +184,23 @@ def run_check():
     if (action == "none" and not threshold_changed(settings, state)
             and 0 <= now - state.get("last_check", 0) < 575):
         return 0
-    windows = read_windows()
+    windows, result = read_usage()
     # A settings save can finish while the Codex request is in flight.
     settings = read_json(SETTINGS)
     if not settings:
         return 0
     state["last_check"] = now
     failed = False
+    try:
+        message = observe(windows, result, time.time(), settings, state)
+        if message:
+            notify(settings, message)
+            state.pop("pending_resets", None)
+            LOG.info("Reset notification sent.")
+    except Exception as error:
+        failed = True
+        state.pop("last_check", None)
+        LOG.error("Reset alert check failed (%s). Will retry.", type(error).__name__)
     try:
         count = send_threshold_alerts(windows, settings, state)
         LOG.info("Usage checked. %d quota window(s) alerted.", count)
