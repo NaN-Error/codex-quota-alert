@@ -27,9 +27,18 @@ You only need Telegram on your phone. The **Connect bot** button opens the guide
 
 ## Choose when to be notified
 
-Set **Alert threshold** with the slider, the plus and minus buttons or by typing a percentage. Select **Save settings**. At 15%, for example, an alert is sent when a check finds **less than 15%** remaining. Each reported limit can alert once per reset period. The dashboard shows the lowest remaining percentage first, with reset times in local time.
+Set **Alert threshold** with the slider, the plus and minus buttons or by typing a percentage. Select **Save settings**. At 15%, for example, an alert is sent when a check finds **less than 15%** remaining.
 
-The scheduled task runs while you're signed in and the PC is awake. It starts a windowless check every minute. With power actions off, the app normally queries Codex every ten minutes. With a power action selected, it queries every minute. Closing the settings window leaves monitoring active. **Refresh** only updates the display.
+Each Codex limit has its own status below the slider. Hover over a dot for details.
+
+| Status | What it means |
+| --- | --- |
+| 🟢 Alert ready | The next check below the saved threshold will send one alert. |
+| 🟡 Alert sent | Telegram accepted the alert for this period. It will be ready again when that limit resets. |
+
+**Save a different percentage to get another alert before the reset.** For example, after a 15% warning you can lower the threshold to 5% and save. If you're already below the new threshold, the next scheduled check can send the alert. Changing only a power setting, sending a test or moving the slider back before saving keeps the current status.
+
+The scheduled task runs while you're signed in and the PC is awake. It starts a windowless check every minute. With power actions off, the app normally queries Codex every ten minutes. Saving a new threshold prompts a check on the next scheduled run. With a power action selected, it queries every minute. Closing the settings window leaves monitoring active. **Refresh** only updates the display.
 
 ## Optional power actions
 
@@ -42,7 +51,13 @@ Expand **PC power at 0% → Options**, choose an action and select **Save settin
 | Hibernate | Windows saves the session to disk. This option requires full hibernation to be enabled. |
 | Shut down | Windows requests a normal shutdown. Open programs can block it. Save your work first. |
 
-If **any current Codex limit** is already at 0% when you enable an action, the next eligible check can start the **60-second countdown**. Select **Cancel power action** to skip that exhausted period. The app rechecks usage, your selection and Windows support before acting. It ignores expired readings and remembers cancellations and requests across restarts. It can act again when a new quota period is exhausted.
+If **any current Codex limit** is already at 0% when you enable an action, the next eligible check can show the warning. Codex Alerts opens on top of your apps and checks that the cancel button is visible before starting the **60-second countdown**.
+
+<img src="warning.png" width="380" alt="Example shutdown warning with 45 seconds left and a Cancel shutdown button">
+
+Select **Cancel**, press **Esc** with the warning focused or close the warning to keep working. This skips the action for that exhausted period, even after restarting or changing your alert threshold.
+
+If Windows prevents the cancel button from being visible at the start or end of the countdown, for example on a locked screen, the app defers the action and retries on a later check. It also rechecks usage, your saved selection and Windows support before acting.
 
 ## Privacy and troubleshooting
 

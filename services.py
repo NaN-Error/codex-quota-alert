@@ -70,6 +70,17 @@ def write_json(path, value):
         Path(temporary).unlink(missing_ok=True)
 
 
+def threshold_changed(settings, state):
+    # A missing revision means the original, pre-upgrade threshold. Keep any
+    # successful alerts already recorded by earlier versions of the watcher.
+    return settings.get("alert_revision", 0) != state.get("alert_revision", 0)
+
+
+def alert_sent(window, settings, state):
+    return (not threshold_changed(settings, state)
+            and window.slot in state and state[window.slot] == window.reset)
+
+
 def telegram(token, method, **params):
     request = Request(
         f"https://api.telegram.org/bot{token}/{method}",

@@ -66,6 +66,81 @@ class AlertTests(unittest.TestCase):
         self.action.assert_not_called()
         self.countdown.assert_not_called()
 
+    def test_upgrade_preserves_sent_until_threshold_save(self):
+        services.write_json(self.state_path, {"primary": self.reset})
+        self.read.return_value = [monitor.Window("primary", 8, 300, self.reset)]
+        monitor.run_check()
+        self.send.assert_not_called()
+        # Even saving two different thresholds between checks counts as a rearm.
+        self.settings.update(threshold=15, alert_revision=2)
+        self.save()
+        monitor.run_check()
+        self.send.assert_called_once()
+        self.save("sleep")
+        monitor.run_check()
+        self.send.assert_called_once()
+        self.read.return_value = [monitor.Window("primary", 8, 300, self.reset + 3600)]
+        monitor.run_check()
+        self.assertEqual(self.send.call_count, 2)
+
+    def test_rearm_waits_for_new_threshold_and_covers_both_limits(self):
+        self.save("sleep")
+        primary = monitor.Window("primary", 8, 300, self.reset)
+        weekly = monitor.Window("secondary", 1, 10080, self.reset + 3600)
+        self.read.return_value = [primary, weekly]
+        monitor.run_check()
+        self.settings.update(threshold=8, alert_revision=1)
+        self.save()
+        self.read.return_value = [primary]
+        monitor.run_check()
+        self.send.assert_called_once()
+        self.read.return_value = [primary, weekly]
+        monitor.run_check()
+        self.assertEqual(self.send.call_count, 2)
+        self.assertIn("Weekly limit", self.send.call_args.args[1])
+        self.read.return_value = [monitor.Window("primary", 7, 300, self.reset), weekly]
+        monitor.run_check()
+        monitor.run_check()
+        self.assertEqual(self.send.call_count, 3)
+        self.assertNotIn("Weekly limit", self.send.call_args.args[1])
+
+    def test_save_during_read_uses_latest_threshold(self):
+        def slow_read():
+            self.settings.update(threshold=5, alert_revision=1)
+            self.save()
+            return [monitor.Window("primary", 8, 300, self.reset)]
+
+        self.read.side_effect = slow_read
+        monitor.run_check()
+        self.send.assert_not_called()
+        self.assertEqual(services.read_json(self.state_path)["alert_revision"], 1)
+
+    def test_rearm_retries_failed_delivery_without_repeating_power(self):
+        self.save("hibernate")
+        monitor.run_check()
+        self.settings.update(threshold=5, alert_revision=1)
+        self.save()
+        self.send.side_effect = [services.AlertError("offline"), None]
+        self.assertEqual(monitor.run_check(), 1)
+        state = services.read_json(self.state_path)
+        self.assertFalse(services.alert_sent(self.window, self.settings, state))
+        self.assertEqual(monitor.run_check(), 0)
+        self.assertTrue(services.alert_sent(self.window, self.settings, services.read_json(self.state_path)))
+        monitor.run_check()
+        self.assertEqual(self.send.call_count, 3)
+        self.action.assert_called_once_with("hibernate")
+        self.countdown.assert_called_once_with("hibernate", 60)
+
+    def test_hidden_warning_defers_until_a_visible_check(self):
+        self.save("shutdown")
+        self.countdown.side_effect = [None, False]
+        monitor.run_check()
+        monitor.run_check()
+        monitor.run_check()
+        self.assertEqual(self.countdown.call_count, 2)
+        self.send.assert_called_once()
+        self.action.assert_not_called()
+
     def test_no_false_zero(self):
         for raw in (None, True, -1, 101, "100", float("inf"), float("nan")):
             result = {"rateLimits": {"primary": {"usedPercent": raw}}}

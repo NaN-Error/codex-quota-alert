@@ -149,6 +149,48 @@ def divider():
     return line
 
 
+class AlertBadge(QFrame):
+    """A text label and a color cue with one shared hover target."""
+
+    COLORS = {
+        "ready": ("#119460", "#126348", "#E6F7EF"),
+        "sent": ("#EDB900", "#785400", "#FFF6D6"),
+        "inactive": ("#8996A9", "#51627A", "#EFF2F7"),
+    }
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("alertBadge")
+        self.setFixedHeight(24)
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+        self.setCursor(Qt.WhatsThisCursor)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 0, 10, 0)
+        layout.setSpacing(6)
+        self.dot = QLabel()
+        self.dot.setFixedSize(8, 8)
+        self.caption = QLabel()
+        self.caption.setTextFormat(Qt.PlainText)
+        for child in (self.dot, self.caption):
+            child.setAttribute(Qt.WA_TransparentForMouseEvents)
+            layout.addWidget(child)
+        self.mode = None
+
+    def display(self, mode, caption, tooltip):
+        if self.mode != mode:
+            self.mode = mode
+            dot, ink, fill = self.COLORS[mode]
+            self.setStyleSheet(f"QFrame#alertBadge {{ background: {fill}; border-radius: 12px; }}")
+            self.dot.setStyleSheet(f"background: {dot}; border-radius: 4px;")
+            self.caption.setStyleSheet(f"color: {ink}; font-size: 12px; font-weight: 600;")
+        if self.caption.text() != caption or self.toolTip() != tooltip:
+            self.caption.setText(caption)
+            self.setToolTip(tooltip)
+            self.setAccessibleName(caption)
+            self.setAccessibleDescription(tooltip)
+        self.show()
+
+
 class Gauge(QWidget):
     """An arc and 50 ticks mirror the remaining allowance in the text label."""
 

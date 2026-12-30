@@ -10,7 +10,10 @@ import sys
 import time
 
 from power import LABELS, available_actions, request_power
-from services import APP, SETTINGS, STATE, AlertError, notify, read_json, read_rate_limits, write_json
+from services import (
+    APP, SETTINGS, STATE, AlertError, alert_sent, notify, read_json, read_rate_limits,
+    threshold_changed, write_json,
+)
 
 
 LOG = logging.getLogger("codex-alerts")
@@ -78,6 +81,12 @@ def read_windows():
 
 
 def send_threshold_alerts(windows, settings, state):
+    if threshold_changed(settings, state):
+        # Only the watcher writes state. Keep the independent power history,
+        # and retire old alerts even for a limit absent from this reading.
+        for slot in ("primary", "secondary"):
+            state.pop(slot, None)
+        state["alert_revision"] = settings.get("alert_revision", 0)
     if not settings.get("chat_id") or not settings.get("token"):
         return 0
     threshold = settings["threshold"]
@@ -86,7 +95,7 @@ def send_threshold_alerts(windows, settings, state):
         if window.remaining >= threshold:
             if state.get(window.slot) is None:
                 state.pop(window.slot, None)
-        elif window.slot not in state or state[window.slot] != window.reset:
+        elif not alert_sent(window, settings, state):
             pending.append(window)
     if not pending:
         return 0
@@ -126,8 +135,12 @@ def handle_power(windows, settings, state):
 
     from interface import confirm_countdown
 
-    LOG.info("Quota exhausted. Starting %s countdown.", action)
-    if not confirm_countdown(action, COUNTDOWN):
+    LOG.info("Quota exhausted. Showing %s warning.", action)
+    decision = confirm_countdown(action, COUNTDOWN)
+    if decision is None:
+        LOG.warning("Could not show the warning in front. Deferring power until the next check.")
+        return
+    if not decision:
         handled.update(exhausted)
         write_json(STATE, state)
         LOG.info("Power action cancelled for this quota window.")
@@ -163,9 +176,14 @@ def run_check():
     # A one-minute trigger allows quick power checks without polling Codex
     # every minute when only notifications are enabled.
     now = time.time()
-    if action == "none" and 0 <= now - state.get("last_check", 0) < 575:
+    if (action == "none" and not threshold_changed(settings, state)
+            and 0 <= now - state.get("last_check", 0) < 575):
         return 0
     windows = read_windows()
+    # A settings save can finish while the Codex request is in flight.
+    settings = read_json(SETTINGS)
+    if not settings:
+        return 0
     state["last_check"] = now
     failed = False
     try:

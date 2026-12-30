@@ -1,20 +1,25 @@
 """Windows settings, Telegram pairing, and the cancellable power countdown."""
 
 from concurrent.futures import ThreadPoolExecutor
+import math
 import time
 
+import win32api
+import win32con
+import win32gui
+import win32service
 from PySide6.QtCore import QLockFile, Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QIcon, QImage, QPixmap
+from PySide6.QtGui import QCursor, QDesktopServices, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractSpinBox, QApplication, QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QRadioButton, QScrollArea, QSlider, QSpinBox,
+    QLabel, QLineEdit, QProgressBar, QRadioButton, QScrollArea, QSlider, QSpinBox,
     QVBoxLayout, QWidget,
 )
 import qrcode
 
-from design import BLUE, INK, MUTED, STYLE, Gauge, artwork, button, card, divider, row, symbol, text
+from design import BLUE, INK, MUTED, STYLE, AlertBadge, Gauge, artwork, button, card, divider, row, symbol, text
 from power import LABELS, available_actions
-from services import APP, SETTINGS, AlertError, find_bot, notify, pair_bot, read_json, write_json
+from services import APP, SETTINGS, STATE, AlertError, alert_sent, find_bot, notify, pair_bot, read_json, write_json
 
 
 def configure_app():
@@ -231,6 +236,7 @@ class SettingsWindow(QWidget):
         self.worker = ThreadPoolExecutor(max_workers=2)
         self.read_usage = read_usage
         self.settings = settings
+        self.windows = []
         self.setWindowTitle("Codex Telegram Usage Alert")
         self.setObjectName("canvas")
         self.setMinimumSize(500, 400)
@@ -267,6 +273,10 @@ class SettingsWindow(QWidget):
         self.update_pairing()
         self.changed()
         self.refresh_usage()
+        # Follow the separate scheduled watcher without polling Codex or Telegram.
+        self.status_timer = QTimer(self)
+        self.status_timer.timeout.connect(self.poll_alerts)
+        self.status_timer.start(2000)
 
     def threshold_card(self):
         panel, body = card()
@@ -311,12 +321,53 @@ class SettingsWindow(QWidget):
         self.slider.valueChanged.connect(self.threshold.setValue)
         self.threshold.valueChanged.connect(self.slider.setValue)
         body.addWidget(self.slider)
-        limits = row()
-        limits.addWidget(text("1%", 12, MUTED))
-        limits.addStretch()
-        limits.addWidget(text("100%", 12, MUTED))
+        limits = row(6)
+        limits.addWidget(text("1%", 12, MUTED), 1)
+        self.alert_badges = [AlertBadge(), AlertBadge()]
+        for badge in self.alert_badges:
+            limits.addWidget(badge)
+        limits.addWidget(text("100%", 12, MUTED), 1, Qt.AlignRight)
         body.addLayout(limits)
         return panel
+
+    def poll_alerts(self):
+        if self.refresh.isEnabled() and any(w.reset and w.reset <= time.time() for w in self.windows):
+            self.windows = []
+            self.refresh_usage()
+        self.update_alerts()
+
+    def update_alerts(self):
+        first, second = self.alert_badges
+        if not self.settings.get("token") or not self.settings.get("chat_id"):
+            second.hide()
+            first.display("inactive", "Not connected", "Connect a Telegram bot to receive alerts.")
+            return
+        if not self.windows:
+            second.hide()
+            caption = "Checking…" if not self.refresh.isEnabled() else "Status unavailable"
+            first.display("inactive", caption, "Refresh Codex usage to check the alert status.")
+            return
+        try:
+            state = read_json(STATE)
+            if not isinstance(state, dict):
+                raise ValueError
+        except (OSError, ValueError):
+            second.hide()
+            first.display("inactive", "Status unavailable", "Couldn’t read the saved alert history.")
+            return
+
+        second.setVisible(len(self.windows) > 1)
+        threshold = self.settings.get("threshold", 20)
+        for badge, window in zip(self.alert_badges, self.windows):
+            prefix = window.label.removesuffix(" limit") + " · " if len(self.windows) > 1 else "Alert "
+            sent = alert_sent(window, self.settings, state)
+            if sent:
+                detail = f"Telegram received the alert for the {threshold}% threshold.\nIt turns back on when this limit resets."
+            else:
+                detail = f"The next check below {threshold}% remaining will send one Telegram alert."
+            tooltip = f"{window.label}\n{detail}\nChange the threshold and save to enable a new alert."
+            caption = prefix + ("sent" if sent else "ready")
+            badge.display("sent" if sent else "ready", caption, tooltip)
 
     def telegram_card(self):
         panel, body = card()
@@ -343,6 +394,7 @@ class SettingsWindow(QWidget):
         self.connection.setText("Private chat connected" if connected else "Connect your phone")
         self.test.setEnabled(connected)
         self.guide.setText("Setup guide" if connected else "Connect bot")
+        self.update_alerts()
 
     def open_setup(self):
         setup = TelegramSetup(self)
@@ -440,7 +492,7 @@ class SettingsWindow(QWidget):
             "shutdown": "Close apps and turn off this PC. Save your work first. Open apps can block shutdown.",
         }[action]
         if action != "none":
-            explanation += " If a limit is already at 0%, the next check starts the countdown. You can cancel until the timer ends."
+            explanation += " At 0%, a warning opens in front of your apps. You have 60 seconds to cancel, even if the limit is already at 0%."
         self.explain.setText(explanation)
         dirty = (self.threshold.value() != self.settings.get("threshold", 20)
                  or action != self.settings.get("power", "none"))
@@ -459,6 +511,9 @@ class SettingsWindow(QWidget):
             return
         try:
             saved = read_json(SETTINGS)
+            if self.threshold.value() != saved.get("threshold", 20):
+                # Count saves so that even A -> B -> A before a check rearms.
+                saved["alert_revision"] = saved.get("alert_revision", 0) + 1
             saved.update(threshold=self.threshold.value(), power=action)
             write_json(SETTINGS, saved)
         except (ValueError, OSError):
@@ -466,6 +521,7 @@ class SettingsWindow(QWidget):
             return
         self.settings = saved
         self.changed()
+        self.update_alerts()
         status(self.note, "Settings saved. " + self.note.text() + ".")
 
     def refresh_usage(self):
@@ -475,11 +531,14 @@ class SettingsWindow(QWidget):
 
         def failure(message):
             self.refresh.setText("Refresh")
+            self.windows = []
+            self.update_alerts()
             self.clear_readings()
             self.readings.addWidget(text("Usage unavailable", 18, "white", 600))
             self.readings.addWidget(text(message, 14, "#CAD7EC", wrap=True))
 
         background(self, self.refresh, self.read_usage, self.render_usage, failure)
+        self.update_alerts()
 
     def clear_readings(self):
         while self.readings.count():
@@ -491,6 +550,8 @@ class SettingsWindow(QWidget):
         self.refresh.setText("Refresh")
         self.clear_readings()
         windows = sorted(windows, key=lambda w: w.remaining)
+        self.windows = windows
+        self.update_alerts()
         for index, window in enumerate(windows):
             line = QWidget()
             info = QVBoxLayout(line)
@@ -524,6 +585,7 @@ class SettingsWindow(QWidget):
             self.readings.addWidget(line)
 
     def closeEvent(self, event):
+        self.status_timer.stop()
         self.worker.shutdown(wait=False)
         super().closeEvent(event)
 
@@ -543,35 +605,126 @@ def show_settings():
     return app.exec()
 
 
+class PowerWarning(QDialog):
+    """The scheduled task's visible window. Only expiry can approve a power action."""
+
+    DEFERRED = 2
+
+    def __init__(self, action, seconds):
+        super().__init__()
+        verb, cancel = {
+            "sleep": ("go to sleep", "Cancel sleep"),
+            "hibernate": ("hibernate", "Cancel hibernation"),
+            "shutdown": ("shut down", "Cancel shutdown"),
+        }[action]
+        self.seconds = seconds
+        self.deadline = None
+        self.presented = False
+        self.setWindowTitle("Codex Alerts — Power countdown")
+        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.WindowTitleHint
+                            | Qt.WindowSystemMenuHint | Qt.WindowCloseButtonHint)
+        self.setFixedWidth(448)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 24)
+        layout.setSpacing(16)
+        heading = row()
+        heading.addWidget(symbol("pulse", "white", BLUE, 34))
+        heading.addWidget(text("Codex Alerts", 19, INK, 700))
+        heading.addStretch()
+        heading.addWidget(text("0% remaining", 14, "#A24B12", 600))
+        layout.addLayout(heading)
+        panel, body = card("hero", 22, 8)
+        body.addWidget(text(f"This PC will {verb} in", 18, "#D5E6FF", 600), 0, Qt.AlignCenter)
+        self.clock = text("", 52, "white", 700)
+        body.addWidget(self.clock, 0, Qt.AlignCenter)
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setRange(0, seconds * 1000)
+        self.progress.setFixedHeight(6)
+        self.progress.setStyleSheet(
+            "QProgressBar { border: none; background: #354761; border-radius: 3px; }"
+            "QProgressBar::chunk { background: #74E8BD; border-radius: 3px; }"
+        )
+        body.addWidget(self.progress)
+        layout.addWidget(panel)
+        layout.addWidget(text("Save your work. Cancel to keep this PC on and skip this action until your Codex limit resets.",
+                              14, INK, wrap=True))
+        self.cancel = button(cancel, self.reject, "primary")
+        self.cancel.setDefault(True)
+        self.cancel.setMinimumHeight(46)
+        layout.addWidget(self.cancel)
+        self.set_remaining(seconds)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+
+    def set_remaining(self, remaining):
+        minutes, seconds = divmod(math.ceil(remaining), 60)
+        self.clock.setText(f"{minutes:02}:{seconds:02}")
+        self.progress.setValue(round(remaining * 1000))
+
+    def bring_forward(self):
+        self.raise_()
+        self.activateWindow()
+        win32gui.SetWindowPos(int(self.winId()), win32con.HWND_TOPMOST, 0, 0, 0, 0,
+                              win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_SHOWWINDOW)
+        self.cancel.setFocus()
+
+    def cancel_visible(self):
+        # Windows may deny keyboard focus to a background process. Verify that
+        # the actual Cancel button can be clicked on the current input desktop.
+        if not self.isVisible() or not self.windowHandle().isExposed() or self.isMinimized():
+            return False
+        desktop = win32service.OpenInputDesktop(0, False, win32con.DESKTOP_READOBJECTS)
+        try:
+            current = win32service.GetThreadDesktop(win32api.GetCurrentThreadId())
+            if (win32service.GetUserObjectInformation(desktop, win32con.UOI_NAME)
+                    != win32service.GetUserObjectInformation(current, win32con.UOI_NAME)):
+                return False
+        finally:
+            desktop.CloseDesktop()
+        handle = int(self.winId())
+        _, _, width, height = win32gui.GetClientRect(handle)
+        point = self.cancel.geometry().center()
+        location = (point.x() * width // self.width(), point.y() * height // self.height())
+        front = win32gui.WindowFromPoint(win32gui.ClientToScreen(handle, location))
+        return bool(front) and win32gui.GetAncestor(front, win32con.GA_ROOT) == handle
+
+    def tick(self):
+        now = time.monotonic()
+        try:
+            if self.deadline is None:
+                if now >= self.show_by:
+                    self.done(self.DEFERRED)
+                elif not self.presented:
+                    self.bring_forward()
+                    self.presented = True
+                elif self.cancel_visible():
+                    self.deadline = time.monotonic() + self.seconds
+                return
+            remaining = self.deadline - now
+            if remaining > 0:
+                self.set_remaining(remaining)
+            elif self.cancel_visible():
+                self.accept()
+            else:
+                self.done(self.DEFERRED)
+        except win32api.error:
+            self.done(self.DEFERRED)
+
+    def run(self):
+        self.adjustSize()
+        screen = QApplication.screenAt(QCursor.pos()) or self.screen()
+        frame = self.frameGeometry()
+        frame.moveCenter(screen.availableGeometry().center())
+        self.move(frame.topLeft())
+        self.show_by = time.monotonic() + 5
+        self.timer.start(100)
+        result = self.exec()
+        self.timer.stop()
+        return None if result == self.DEFERRED else result == QDialog.Accepted
+
+
 def confirm_countdown(action, seconds):
     app = configure_app()
-    dialog = QDialog()
-    dialog.setWindowTitle("Codex Alerts")
-    dialog.setWindowFlag(Qt.WindowStaysOnTopHint, True)
-    dialog.setFixedWidth(430)
-    layout = QVBoxLayout(dialog)
-    layout.setContentsMargins(28, 26, 28, 26)
-    layout.setSpacing(14)
-    layout.addWidget(symbol("power", BLUE, "#E4EAFE", 44))
-    layout.addWidget(text("Codex has reached 0%", 22, INK, 700))
-    time_left = text("", 17, INK, 600)
-    layout.addWidget(time_left)
-    layout.addWidget(text("Save any open work. Cancel to skip this action until your allowance resets.", 14, MUTED, wrap=True))
-    cancel = button("Cancel power action", dialog.reject, "primary")
-    layout.addWidget(cancel)
-    deadline = time.monotonic() + seconds
-
-    def tick():
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            dialog.accept()
-        else:
-            time_left.setText(f"{LABELS[action]} in {int(remaining) + 1} seconds")
-
-    timer = QTimer(dialog)
-    timer.timeout.connect(tick)
-    timer.start(200)
-    tick()
-    confirmed = dialog.exec() == QDialog.Accepted
-    timer.stop()
-    return confirmed
+    dialog = PowerWarning(action, seconds)
+    return dialog.run()
