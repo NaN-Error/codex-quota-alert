@@ -1,0 +1,33 @@
+Codex Alerts for Windows
+
+This distribution includes the Python interpreter and unmodified third-party
+components. Their own licenses apply. The accompanying files contain the
+Python, pywin32, qrcode, colorama and PyInstaller license notices.
+
+Qt, Qt for Python (PySide6) and Shiboken 6.11.3
+Copyright The Qt Company Ltd. and contributors.
+These libraries are distributed under the GNU Lesser General Public License,
+version 3. See LGPL-3.0-only.txt and GPL-3.0-only.txt. The shared libraries are
+separate files under _internal. Users may modify or replace these libraries
+and reverse engineer the application for debugging such modifications.
+
+Corresponding upstream source code is available without charge from the
+following archives. Select qtbase, qtsvg and other matching Qt module sources
+at the first link, and pyside-setup (including Shiboken) at the second.
+
+https://download.qt.io/archive/qt/6.11/6.11.3/submodules/
+https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.11.3-src/
+
+Qt third-party attributions
+https://doc.qt.io/qt-6/qtcore-attribution.html
+https://doc.qt.io/qt-6/qtgui-attribution.html
+https://doc.qt.io/qt-6/qtwidgets-attribution.html
+https://doc.qt.io/qt-6/qtsvg-attribution.html
+
+Other upstream projects
+https://www.python.org/
+https://github.com/mhammond/pywin32
+https://github.com/lincolnloop/python-qrcode
+https://github.com/tartley/colorama
+https://pyinstaller.org/
+https://jrsoftware.org/isinfo.php

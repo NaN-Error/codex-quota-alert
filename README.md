@@ -8,7 +8,17 @@ Get a Telegram message when your remaining Codex allowance runs low or refills. 
 
 ## Install or update
 
-Use Windows 10 or 11 with Python 3.11 (64-bit) available as `python.exe` and Codex signed in to a ChatGPT account that reports usage limits. The app can find the Windows Codex app or a `codex.exe` on your PATH.
+Use 64-bit Windows 10 or 11 with Codex signed in to a ChatGPT account that reports usage limits. The app can find the Windows Codex app or a `codex.exe` on your PATH.
+
+### Windows installer
+
+1. [Download CodexAlertsSetup.exe](https://github.com/NaN-Error/codex-quota-alert/releases/latest/download/CodexAlertsSetup.exe) from [GitHub Releases](https://github.com/NaN-Error/codex-quota-alert/releases/latest). Python and the required libraries are included.
+2. Close any open Codex Alerts settings window, then run Setup. The installer is unsigned. You can compare its SHA-256 digest with the release checksum using `Get-FileHash .\CodexAlertsSetup.exe`.
+3. Open **Start → Codex Telegram Usage Alert**. Setup registers the background task for the current Windows user. Upgrades keep your local settings and pairing.
+
+### Install from source
+
+For this option, use Python 3.11 or 3.13 (64-bit) available as `python.exe`. The [Windows build instructions](windows/README.md) cover creating your own installer.
 
 1. Download the repository using **Code → Download ZIP** and extract it, or clone it.
 2. Close the settings window if you're updating. Open PowerShell in the folder containing `Install.ps1`.
@@ -79,9 +89,10 @@ If Windows prevents the cancel button from being visible at the start or end of 
 - The watcher saves the last percentages, deadlines, banked-reset count and hashed identifiers locally for comparison. It sends no account or reset identifiers to Telegram.
 - The token is encrypted with Windows DPAPI for the current user. The chat ID and bot username are stored locally in settings. Keep the entire `%LOCALAPPDATA%\CodexQuotaAlert` folder private, including settings, state and logs.
 - If a message is missing, try **Send test**, then **Refresh**. Check the scheduled task named **Codex Telegram Usage Alert** and the local `activity.log`. If a token is exposed, revoke it in BotFather and pair a replacement.
-- To stop monitoring, disable the task in Task Scheduler. To uninstall, close the app, remove that task and the Start menu shortcut, then delete the installed folder above. This deletes your saved pairing.
+- To pause monitoring, disable **Codex Telegram Usage Alert** in Task Scheduler. To uninstall the EXE version, close the app and remove it from **Settings → Apps → Installed apps**. The uninstaller leaves your local pairing and history in place.
+- If you installed from source, close the app and remove its scheduled task and Start menu shortcut manually. Delete `%LOCALAPPDATA%\CodexQuotaAlert` only if you also want to remove your saved pairing, history and any source installation.
 
-## Verify the installation
+## Verify a source installation
 
 From the source folder, run these commands in PowerShell. The first runs isolated tests with simulated Telegram and power calls. The second checks for live Codex limits without sending a message or requesting a power action.
 

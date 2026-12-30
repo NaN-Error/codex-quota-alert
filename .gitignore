@@ -12,3 +12,8 @@ codex-location*.json
 .vscode/
 .idea/
 Thumbs.db
+/build/
+/dist/
+*.spec
+*.exe
+*.exe.sha256
